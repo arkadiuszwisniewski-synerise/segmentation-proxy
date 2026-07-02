@@ -20,6 +20,7 @@ import pandas as pd
 import streamlit as st
 
 import proxy as P
+import synerise as api
 
 # Attribute columns that define an audience. The column name IS the Synerise
 # attribute param, sent verbatim. Edit this list to match the real workspace.
@@ -95,6 +96,20 @@ with st.sidebar:
         st.session_state["df"] = df[ALL_COLUMNS]
         st.rerun()
 
+    st.divider()
+    st.header("Synerise connection")
+    st.caption(
+        "Leave empty to run **offline** with simulated segment UUIDs. Paste an "
+        "API key to enable creating the segments **for real** in Synerise."
+    )
+    api_key = st.text_input(
+        "API key",
+        type="password",
+        value="",
+        help="Kept only in this browser session — never written to disk or logged.",
+    )
+    st.caption(f"API base: `{api.API_BASE}`")
+
 
 # --------------------------------------------------------------------------- #
 # Input · Promotion segmentation rules
@@ -114,13 +129,34 @@ edited = st.data_editor(
 )
 
 rows = edited.fillna("").to_dict("records")
-result = P.run(
+
+# A signature of the exact input + settings. If it changes, any segments created
+# in a previous live run are stale, so we drop that result and fall back to the
+# offline simulation (which is pure and safe to recompute on every rerun).
+input_sig = json.dumps(
+    {"rows": rows, "prefix": prefix, "threshold": int(threshold)}, sort_keys=True
+)
+if st.session_state.get("live_sig") != input_sig:
+    st.session_state.pop("live_result", None)
+
+is_live = st.session_state.get("live_result") is not None
+result = st.session_state["live_result"] if is_live else P.run(
     rows,
     ATTRIBUTE_COLUMNS,
     code_column=CODE_COLUMN,
     name_prefix=prefix,
     alert_threshold=int(threshold),
 )
+
+if is_live:
+    st.success("🔴 LIVE — the segment UUIDs below were created in Synerise.")
+elif api_key.strip():
+    st.info("🟢 Offline preview — simulated UUIDs. Create them for real in step **[7]**.")
+else:
+    st.info(
+        "🟢 Offline preview — simulated UUIDs. Paste an API key in the sidebar "
+        "to enable live creation."
+    )
 
 st.divider()
 
@@ -171,8 +207,45 @@ if result.alert:
 st.subheader("[7] Create one segment per unique query")
 st.caption(
     "Each unique query is created once in Synerise and returns a UUID. "
-    "*(Simulated here — deterministic UUID from the query signature.)*"
+    + ("Showing **real** UUIDs from Synerise." if is_live
+       else "Showing **simulated** UUIDs (deterministic from the query signature).")
 )
+
+# Live creation has side effects, so it lives behind an explicit button — Streamlit
+# reruns the whole script on every interaction, and we must never create segments
+# on an incidental rerun. Offline analysis above always recomputes safely.
+if api_key.strip() and not is_live:
+    if st.button(
+        f"🚀 Create {len(result.unique_queries)} segment(s) live in Synerise",
+        type="primary",
+        disabled=not result.unique_queries,
+    ):
+        try:
+            with st.spinner("Authenticating and creating segments…"):
+                token = api.authenticate(api_key.strip())
+
+                def _create(query: P.Query, name: str) -> str:
+                    return api.create_segmentation(
+                        token, P.build_segment_payload(name, query)
+                    )
+
+                st.session_state["live_result"] = P.run(
+                    rows,
+                    ATTRIBUTE_COLUMNS,
+                    code_column=CODE_COLUMN,
+                    name_prefix=prefix,
+                    alert_threshold=int(threshold),
+                    create_segment=_create,
+                )
+                st.session_state["live_sig"] = input_sig
+            st.rerun()
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Synerise call failed: {exc}")
+elif is_live and st.button("↩ Reset to offline preview"):
+    st.session_state.pop("live_result", None)
+    st.session_state.pop("live_sig", None)
+    st.rerun()
+
 st.dataframe(
     pd.DataFrame(
         {

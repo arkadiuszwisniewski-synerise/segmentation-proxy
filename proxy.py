@@ -176,13 +176,15 @@ def build_segment_payload(name: str, query: Query) -> dict[str, Any]:
     }
 
 
-def simulated_segment_uuid(query: Query) -> str:
+def simulated_segment_uuid(query: Query, name: str = "") -> str:
     """Deterministic UUID-shaped id derived from the query signature.
 
     Stands in for the real ``POST .../segmentations`` response so the demo runs
     offline. Deterministic on purpose: the same audience always yields the same
-    id across reruns, which makes the dedup story easy to see. A live proxy would
-    swap this for the actual API call (see README → "Wiring to a live Synerise").
+    id across reruns, which makes the dedup story easy to see. ``name`` is unused
+    here (the simulator needs no name) but kept for a uniform callback signature.
+    To run live, pass a ``create_segment`` that actually calls Synerise — see
+    README → "Wiring to a live Synerise".
     """
     digest = hashlib.sha1(repr(query.signature).encode("utf-8")).hexdigest()
     return f"{digest[:8]}-{digest[8:12]}-{digest[12:16]}-{digest[16:20]}-{digest[20:32]}"
@@ -249,13 +251,13 @@ def run(
     code_column: str = "code",
     name_prefix: str = "promo",
     sep: str = DEFAULT_SEP,
-    create_segment: Callable[[Query], str] = simulated_segment_uuid,
+    create_segment: Callable[[Query, str], str] = simulated_segment_uuid,
     alert_threshold: int = UNIQUE_QUERY_ALERT_THRESHOLD,
 ) -> ProxyResult:
     """Run the full proxy pipeline over a set of promotion segmentation rules.
 
-    ``create_segment`` maps a query to a segment UUID. It defaults to the offline
-    simulator; pass a function that calls Synerise to run the proxy for real.
+    ``create_segment(query, name)`` returns a segment UUID. It defaults to the
+    offline simulator; pass a function that calls Synerise to run for real.
     """
     attribute_columns = list(attribute_columns)
 
@@ -292,7 +294,7 @@ def run(
     # [7] Create one segment per unique query and remember its UUID.
     for uq in unique_queries:
         uq.segment_name = f"{name_prefix}_{uq.number:02d}"
-        uq.segment_uuid = create_segment(uq.query)
+        uq.segment_uuid = create_segment(uq.query, uq.segment_name)
 
     # [8] Attach the segment UUID back onto every row that shares its query.
     sig_to_uuid = {uq.query.signature: uq.segment_uuid for uq in unique_queries}

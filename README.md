@@ -91,33 +91,42 @@ creates no segment.
 |------|---------|
 | `proxy.py` | The mechanics, pure and dependency-free. Reads top-to-bottom as a spec. |
 | `app.py` | Streamlit walkthrough — one section per diagram step. |
+| `synerise.py` | Minimal API client (auth + create segmentation) for optional live mode. |
 | `sample_rules.csv` | Example rules with intentional duplicates. |
-| `requirements.txt` | `streamlit`, `pandas`. |
+| `requirements.txt` | `streamlit`, `pandas`, `requests`. |
 
 ---
 
 ## Wiring to a live Synerise
 
-The pipeline is decoupled from the API by design. `proxy.run()` takes a
-`create_segment` callback that maps a query to a segment UUID; it defaults to the
-offline simulator. To create real segments, pass a function that authenticates
-and calls `POST /analytics/profiles/segmentations` with `build_segment_payload`:
+**In the app.** Paste an API key into the **Synerise connection** panel in the
+sidebar. The key is kept only in the browser session — never written to disk or
+logged. With a key set, step **[7]** shows a **"Create segments live"** button;
+until you press it the app stays offline with simulated UUIDs. (Creation is
+gated behind that button on purpose: Streamlit reruns the whole script on every
+interaction, so segments must never be created on an incidental rerun.)
+
+**In code.** The pipeline is decoupled from the API. `proxy.run()` takes a
+`create_segment(query, name)` callback returning a segment UUID; it defaults to
+the offline simulator. To create real segments, pass one backed by the included
+`synerise.py` client:
 
 ```python
 import proxy as P
+import synerise
 
-def create_real_segment(query: P.Query) -> str:
-    payload = P.build_segment_payload("promo_seg", query)
-    return synerise_client.create_segmentation(token, payload)  # returns the UUID
+token = synerise.authenticate(api_key)  # API key → Bearer JWT
+
+def create_real_segment(query: P.Query, name: str) -> str:
+    return synerise.create_segmentation(token, P.build_segment_payload(name, query))
 
 result = P.run(rows, ATTRIBUTE_COLUMNS, create_segment=create_real_segment)
 send_to_synerise(result.promotion_batch_payload())  # POST /promotion/batch
 ```
 
-Authentication is an API-key → JWT exchange (`POST /uauth/v2/auth/login/profile`),
-after which the segmentation endpoints are called with a `Bearer` token and the
-`api-version` header. See the [Synerise API docs](https://api.synerise.com) for
-the exact contract.
+`synerise.py` implements the API-key → JWT exchange
+(`POST /uauth/v2/auth/login/profile`) and `POST /analytics/profiles/segmentations`.
+See the [Synerise API docs](https://api.synerise.com) for the full contract.
 
 > **Note.** This app is for demonstration. It shows *what* the proxy does and the
 > shape of what it sends — it is not the production service.
