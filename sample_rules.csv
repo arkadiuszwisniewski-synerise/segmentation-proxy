@@ -1,0 +1,7 @@
+code,region,purchase_habit,age_bracket,gender
+PROMO-1001,"north,south",frequent,,
+PROMO-1002,"south,north",frequent,,
+PROMO-1003,north,,,
+PROMO-1004,,,18-24,F
+PROMO-1005,north,,,
+PROMO-1006,,,,
