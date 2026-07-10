@@ -1,7 +1,7 @@
 """Segmentation Proxy — a walkthrough of the proxy's internal mechanics.
 
-Run from the workspace root:
-    .venv/bin/streamlit run SegmentationProxy/app.py
+Run from this folder (see README → "Run it locally"):
+    streamlit run app.py
 
 This is an *illustrative* app. It takes a table of promotion segmentation rules
 (what the source system hands the proxy) and walks through exactly what the proxy

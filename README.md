@@ -8,6 +8,10 @@ It runs offline: segment creation is *simulated* (deterministic UUIDs), but ever
 payload the app shows is the real Synerise API shape. Point it at a live
 workspace when you want to (see [Wiring to a live Synerise](#wiring-to-a-live-synerise)).
 
+> Throughout this document, **source system** means the system of record for
+> promotions (also called the *root system*) — the system that imports the
+> promotions into Synerise before the proxy runs.
+
 ---
 
 ## Where the proxy fits
@@ -24,10 +28,63 @@ workspace when you want to (see [Wiring to a live Synerise](#wiring-to-a-live-sy
                               └─────────────────────────────┘
 ```
 
-Before the proxy runs, the source system has already imported every promotion into
-Synerise **with `targetSegment = null`** (they exist, but target nobody) and
-derived the *promotion segmentation rules* — one row per promotion, with the
-audience-defining attributes. The proxy takes those rules and does the rest.
+Before the proxy runs, two things have already happened:
+
+1. The source system has imported every promotion into Synerise
+   **with `targetSegment = null`** — the promotions exist, but target nobody.
+2. The *promotion segmentation rules* have been derived — one row per
+   promotion, with the audience-defining attributes.
+
+The proxy takes those rules and does the rest (steps **[5]–[9]** below).
+
+---
+
+## Getting the rules into the proxy
+
+The proxy's input is a **rules file** — one row per promotion: the promotion
+`code` plus its audience-defining attributes (`sample_rules.csv` shows the
+shape). The source system can produce this file in two ways.
+
+### Option A — the source system generates the file directly
+
+The source system produces **two artifacts** in one run:
+
+1. **Promotions import** — the promotions are imported into Synerise with
+   `targetSegment = null`.
+2. **Segmentation-rules file** — one row per promotion, handed to the proxy
+   for processing.
+
+### Option B — the rules travel inside the promotion payload
+
+Simpler on the source-system side: it performs **only the import**, and the
+rules ride along inside each promotion. The proxy then extracts them.
+
+1. The source system imports the promotions to Synerise, embedding the rules
+   in each promotion payload's `params`:
+
+   ```json
+   "params": {
+     "segmentationRules": [
+       { "state": "A,B,C" },
+       { "dna": "cosmetics" }
+     ]
+   }
+   ```
+
+2. The proxy fetches the newly imported promotions with
+   [`GET /promotions/diff`](https://hub.synerise.com/api-reference/loyalty-and-engagement#tag/Promotions/operation/ViewBusinessProfilePromotionsDiff),
+   passing the import timestamp so only the **new** promotions are returned.
+
+3. The proxy builds the rules file from those payloads: **column 1 is the
+   promotion `code`**; the following columns come from parsing
+   `params.segmentationRules`. Promotions where `segmentationRules` is `[]`,
+   `null`, or absent are skipped — they get no segment.
+
+> **Demo scope.** This app is demonstration-level and starts *after* the rules
+> file exists. It covers the situation where either **(a)** the source system
+> generated the file (Option A), or **(b)** Option B was used and the file has
+> **already been parsed** out of the promotion set. The fetch-and-parse part of
+> Option B (steps 2–3 above) is **not** implemented here.
 
 ---
 
